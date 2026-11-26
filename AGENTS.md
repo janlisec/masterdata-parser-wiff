@@ -120,15 +120,24 @@ runtime behavior:
   `ExperimentalStep`, allowing one WIFF file to produce one or many objects.
 - The raw WIFF file remains an input to the host upload workflow and is not
   embedded in the `ExperimentalStep`.
-- Accept only `.wiff` parser inputs. For each input, check for the exact
-  companion path `<wiff_path>.scan` (for example,
-  `LC_mult_sam.wiff.scan`), warn when it is missing, and do not silently
-  treat a `.scan` file as a primary input.
-- Do not attach datasets from the parser on repeated metadata updates. The
-  parser preserves existing WIFF attachments and avoids creating duplicate
-  datasets; dataset ingestion needs a separate first-upload workflow.
+- Parser inputs must be complete `X.wiff` / `X.wiff.scan` pairs in the same
+  directory (extension case ignored); a WIFF is worthless without its scan
+  data. Only the `.wiff` is read and creates objects; the `.scan` is accepted
+  as a companion and never creates an object. Unpaired or unsupported inputs
+  raise one `ValueError` listing every problem, before any WIFF is read.
+  `RunParsers` parses before writing anything, so this aborts the whole upload
+  cleanly. Uploads happen only after acquisition has finished, so an
+  incomplete pair is always a selection error.
+- The parser does not attach datasets to objects. The host
+  (`RunParsers._attach_datasets`) uploads every file of the parser job as one
+  `RAW_DATA` dataset on the collection, so the pairing rule is what gets the
+  `.scan` files uploaded. Each run creates a new collection dataset (openBIS
+  datasets are immutable); duplicate detection would have to live in
+  bam-masterdata, not in this parser.
 - The non-confidential WIFF fixtures in `tests/data/` are intentional repository
-  test data. Preserve them and use them for reader integration and regression
+  test data. Their `.wiff.scan` companions are empty placeholders (real scan
+  files are several hundred MB); the reader never reads scan content. Replace
+  them with sanitized real excerpts if the reader ever needs scan data. Preserve them and use them for reader integration and regression
   tests; do not add confidential or unsanitized customer data.
 - WIFF binary extraction is intentionally injected through a measurement-reader
   callable for isolated tests, while the default reader currently uses the
@@ -139,12 +148,22 @@ runtime behavior:
   It assigns stable object codes from the original filename and sample number
   so repeated measurement names remain separate openBIS objects.
   The web-tool host must provide `7z` or `7za`.
-- The interim structured metadata container is the
-  `ExperimentalStep.notes` XML property. Do not write raw XML to
-  `experimental_step_spreadsheet`; the host expects a separately encoded
-  spreadsheet representation there.
-- The spreadsheet representation uses the web-tool JSON grid structure with
-  `headers`, `data`, `style`, `meta`, `width`, and `values`.
+- The reader's interim structured metadata container is the XML string
+  `MSWIFFMeasurement.spreadsheet_xml`. `ExperimentalStep.notes` is a rich-text
+  (HTML) MULTILINE_VARCHAR and receives one escaped `key = value<br>` line
+  per metadata field, not raw XML. This is the only place the metadata is
+  stored.
+- Do not fill `experimental_step_spreadsheet`. pybis handles spreadsheet values
+  inconsistently: transactions need the encoded `<DATA>base64(JSON)</DATA>`
+  string, while `Sample.save()` (used by openbis-upload-helper's `RunParsers`)
+  crashes on a string and needs a pybis `Spreadsheet` object.
+- Every created `ExperimentalStep` is linked as a child of an existing openBIS
+  object via `collection.add_relationship({"identifier": <path>}, step_id)`.
+  The path is the `MSWIFFParser(parent_identifier=...)` constructor argument
+  (default `DEFAULT_PARENT_IDENTIFIER`, the playground MS device; `None`
+  disables linking). It differs per openBIS instance and device, so do not
+  hard-code other identifiers. The host resolves it in a separate relationship
+  transaction and only logs a warning if the parent cannot be found.
 
 ## Next implementation sequence
 
@@ -170,9 +189,15 @@ Before adding WIFF-specific code, follow this order:
 
 ## Installed object-type inventory
 
-The project virtual environment currently resolves `bam-masterdata==0.13.1`.
-The 75 concrete object types exposed by
-`bam_masterdata.datamodel.object_types` are:
+Module location depends on the bam-masterdata version: up to 0.15.0 (the
+version locked by openbis-upload-helper) it is
+`bam_masterdata.datamodel.object_types`; from 0.18.0 the openBIS types live in
+`bam_masterdata.datamodel.v0.object_types` (`v1` is a separate semantic model
+without `ExperimentalStep`). `parser.py` imports v0 first and falls back to
+the old path; keep tests passing on both versions.
+
+The list below was taken with `bam-masterdata==0.13.1`. The 75 concrete object
+types exposed by `bam_masterdata.datamodel.object_types` were:
 
 `Action`, `Aluminium`, `Amorphous`, `AuxiliaryMaterial`, `Bam`,
 `BamGentechFacility`, `BamLaboratory`, `Calibration`, `Chemical`,

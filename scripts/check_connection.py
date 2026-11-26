@@ -92,6 +92,14 @@ else:
     print(f"Found collection: {collection.code}")
     print(f"Identifier      : {collection.identifier}")
 
+print("\n=== OBJECTS ===")
+
+objects = collection.get_objects()
+
+print(f"Objects found: {len(objects)}")
+
+for obj in objects:
+    print(obj.code)
 
 # ---------------------------------------------------------------------
 # Diagnostic information

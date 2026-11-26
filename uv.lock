@@ -21,7 +21,7 @@ wheels = [
 
 [[package]]
 name = "bam-masterdata"
-version = "0.13.1"
+version = "0.19.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -35,9 +35,9 @@ dependencies = [
     { name = "rdflib" },
     { name = "structlog" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/43/f2/c95e47a67cd70bb8286ddf8f8528a43a67ad3dacae1fb5d53977f24a709c/bam_masterdata-0.13.1.tar.gz", hash = "sha256:42456ce253a03a07ad6761419fce9ab34263675f2adf8f48ef5ad96d44dd31c5", size = 2353145, upload-time = "2026-09-07T15:49:15.281Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a6/16/78e1e2c86f046b20d5d2e57c6acdce7e74f05feb422c162ebbee2185cf30/bam_masterdata-0.19.0.tar.gz", hash = "sha256:4a9dd71045326d8f1951c351ce413fa9106cff55f61a4334be84ac67d1151ccf", size = 2737716, upload-time = "2026-11-25T08:59:15.228Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2a/16/5e438da980e52a50adca49421e821b379ba5bf7b0ab203183d54c1c347c6/bam_masterdata-0.13.1-py3-none-any.whl", hash = "sha256:43b8640e55a14b937e723fcae9617462d0ecf2c4c93650c127bd9b43c95cf3d8", size = 553174, upload-time = "2026-09-07T15:49:13.963Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/28/b35510760ba03773b654ce2e00715b65926e3588baebdc6a79cb8eed8552/bam_masterdata-0.19.0-py3-none-any.whl", hash = "sha256:e59298cb3231172aa97e98a126cc84db8efdb5133a105a0af8cf87995bfca85f", size = 656249, upload-time = "2026-11-25T08:59:13.352Z" },
 ]
 
 [[package]]
@@ -414,7 +414,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "bam-masterdata", specifier = ">=0.13.0" },
+    { name = "bam-masterdata", specifier = ">=0.15.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==1.0.1" },
     { name = "pytest", marker = "extra == 'dev'" },
     { name = "pytest-cov", marker = "extra == 'dev'" },

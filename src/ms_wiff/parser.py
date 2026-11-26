@@ -1,4 +1,4 @@
-import base64
+import html
 import ntpath
 import re
 import shutil
@@ -10,9 +10,11 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
-from bam_masterdata.datamodel.object_types import ExperimentalStep
+try:  # bam-masterdata >= 0.18: openBIS types moved to the versioned v0 model
+    from bam_masterdata.datamodel.v0.object_types import ExperimentalStep
+except ModuleNotFoundError:  # bam-masterdata <= 0.15 (locked by openbis-upload-helper)
+    from bam_masterdata.datamodel.object_types import ExperimentalStep
 from bam_masterdata.parsing import AbstractParser
-from pybis.pybis import Spreadsheet
 
 
 @dataclass(frozen=True)
@@ -103,29 +105,18 @@ def _metadata_xml(
     return ElementTree.tostring(root, encoding="unicode")
 
 
-def _metadata_spreadsheet(metadata_xml: str) -> Spreadsheet:
+def _metadata_notes(metadata_xml: str) -> str:
+    """Render metadata as one ``key = value`` line per field for NOTES.
+
+    NOTES is a MULTILINE_VARCHAR shown by the ELN as rich text (HTML), where
+    raw XML tags are dropped and plain newlines collapse. Each pair therefore
+    ends with an HTML ``<br>`` line break and has escaped content.
+    """
     metadata = ElementTree.fromstring(metadata_xml)
-
-    rows = 10
-    cols = 10
-    data = [["" for _ in range(cols)] for _ in range(rows)]
-
-    for i, child in enumerate(metadata[:rows]):
-        data[i][0] = child.tag
-        data[i][1] = child.text or ""
-
-    spreadsheet = Spreadsheet(columns=cols, rows=rows)
-    spreadsheet.data = data
-    spreadsheet.values = data
-    spreadsheet.style = {
-        f"{col}{row}": "text-align: center;"
-        for row in range(1, rows + 1)
-        for col in spreadsheet.headers
-    }
-    spreadsheet.meta = None
-    spreadsheet.width = [50] * cols
-
-    return spreadsheet
+    return "".join(
+        f"{html.escape(child.tag)} = {html.escape(child.text or '')}<br>"
+        for child in metadata
+    )
 
 
 def _object_code(filename_stem: str, sample_number: int) -> str:
@@ -204,33 +195,97 @@ def read_mswiff_measurements(wiff_path: Path) -> Iterable[MSWIFFMeasurement]:
         )
 
 
+DEFAULT_PARENT_IDENTIFIER = "/1.7_EQUIPMENT/MEASUREMENT/INS.MS22981"
+"""openBIS object linked as parent of every created step (playground device)."""
+
+
+def _validate_parent_identifier(identifier: str | None) -> str | None:
+    """Accept ``None`` (no parent) or an openBIS object path.
+
+    Uses the same rule as bam-masterdata's OBJECT paths:
+    ``/<space>/<project>/<object>`` or ``/<space>/<project>/<collection>/<object>``.
+    """
+    if identifier is None:
+        return None
+    parts = identifier.strip("/").split("/") if identifier.startswith("/") else []
+    if len(parts) not in (3, 4) or not all(parts):
+        raise ValueError(
+            "parent_identifier must be an openBIS object path like "
+            f"'/<space>/<project>/<object>', got {identifier!r}"
+        )
+    return identifier
+
+
+def _paired_inputs(files: Iterable[str | Path]) -> list[tuple[Path, Path]]:
+    """Validate inputs as ``X.wiff`` / ``X.wiff.scan`` pairs.
+
+    Pairs are matched within the same directory, ignoring the case of the
+    extension. Every problem is collected and reported in one error so the
+    user can fix the selection in one go. Returns ``(wiff, scan)`` tuples in
+    input order of the WIFF files.
+    """
+    wiffs: dict[tuple[Path, str], Path] = {}
+    scans: dict[tuple[Path, str], Path] = {}
+    unsupported: list[str] = []
+    for file_path in files:
+        path = Path(file_path)
+        name = path.name.lower()
+        if name.endswith(".wiff.scan"):
+            scans[(path.parent, name[: -len(".scan")])] = path
+        elif name.endswith(".wiff"):
+            wiffs[(path.parent, name)] = path
+        else:
+            unsupported.append(path.name)
+
+    problems = []
+    if unsupported:
+        problems.append(f"unsupported files: {', '.join(sorted(unsupported))}")
+    missing_scan = [p.name for key, p in wiffs.items() if key not in scans]
+    if missing_scan:
+        problems.append(
+            "WIFF files without their .wiff.scan file: "
+            + ", ".join(sorted(missing_scan))
+        )
+    missing_wiff = [p.name for key, p in scans.items() if key not in wiffs]
+    if missing_wiff:
+        problems.append(
+            ".wiff.scan files without their WIFF file: "
+            + ", ".join(sorted(missing_wiff))
+        )
+    if problems:
+        raise ValueError(
+            "MSWIFFParser requires complete X.wiff / X.wiff.scan pairs; "
+            + "; ".join(problems)
+            + ". Nothing was uploaded."
+        )
+    return [(path, scans[key]) for key, path in wiffs.items()]
+
+
 class MSWIFFParser(AbstractParser):
     """Create one ExperimentalStep for each measurement in a WIFF file.
 
-    The source WIFF and its optional ``.wiff.scan`` companion are attached as
-    object-level datasets. Until the host supports sharing one dataset between
-    several objects, a multi-measurement WIFF attaches the pair to each step.
+    Inputs must be complete ``X.wiff`` / ``X.wiff.scan`` pairs; a WIFF is
+    worthless without its scan data. Only the ``.wiff`` is read and creates
+    objects; the ``.scan`` is accepted as companion so the host uploads it
+    with the WIFF. Unpaired or unsupported inputs abort parsing before any
+    object is created.
     """
 
-    def __init__(self, measurement_reader: MeasurementReader | None = None):
+    def __init__(
+        self,
+        measurement_reader: MeasurementReader | None = None,
+        parent_identifier: str | None = DEFAULT_PARENT_IDENTIFIER,
+    ):
         self._measurement_reader = measurement_reader or read_mswiff_measurements
+        self._parent_identifier = _validate_parent_identifier(parent_identifier)
 
     def parse(self, files, collection, logger):
-        for file_path in files:
-            path = Path(file_path)
-            if path.suffix.lower() != ".wiff":
-                raise ValueError(
-                    f"MSWIFFParser accepts only .wiff files, got {path.name!r}"
-                )
-
-            scan_path = Path(f"{path}.scan")
-            if not scan_path.is_file():
-                logger.warning(
-                    "Companion WIFF scan file is missing.",
-                    wiff_file=str(path),
-                    expected_scan_file=str(scan_path),
-                )
-
+        for path, scan_path in _paired_inputs(files):
+            logger.info(
+                "Accepted WIFF/scan pair; the scan file creates no object.",
+                wiff_file=str(path),
+                scan_file=str(scan_path),
+            )
             measurements = list(self._measurement_reader(path))
             logger.info(
                 "Parsed WIFF file.",
@@ -241,10 +296,7 @@ class MSWIFFParser(AbstractParser):
             for measurement in measurements:
                 properties = {
                     "name": measurement.name,
-                    "notes": measurement.spreadsheet_xml,
-                    "experimental_step_spreadsheet": _metadata_spreadsheet(
-                        measurement.spreadsheet_xml
-                    ),
+                    "notes": _metadata_notes(measurement.spreadsheet_xml),
                 }
                 if measurement.code is not None:
                     properties["code"] = measurement.code
@@ -254,4 +306,8 @@ class MSWIFFParser(AbstractParser):
                     properties["end_date"] = measurement.end_date
                 if measurement.operator is not None:
                     properties["operator"] = measurement.operator
-                collection.add(ExperimentalStep(**properties))
+                step_id = collection.add(ExperimentalStep(**properties))
+                if self._parent_identifier is not None:
+                    collection.add_relationship(
+                        {"identifier": self._parent_identifier}, step_id
+                    )
