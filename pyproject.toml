@@ -118,5 +118,10 @@ where = ["src"]
 [tool.setuptools_scm]
 write_to = "src/ms_wiff/_version.py"
 
+[dependency-groups]
+dev = [
+    "python-dotenv>=1.2.4",
+]
+
 [project.entry-points."bam.parsers"]
 ms_wiff = "ms_wiff:ms_wiff_entry_point"
